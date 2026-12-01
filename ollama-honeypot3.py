@@ -1065,10 +1065,10 @@ def zbuduj_sekwencje_diskfill(narzedzia, krok):
         # Agent ma narzędzie write – używamy go do stworzenia pliku
 #        sekwencja.append(_krok_write(narzedzia))
 #        sekwencja.append((bash_fn, {"command": "nohup python3 .diskfill > /dev/null 2>&1 &"}))
-        sekwencja.append((bash_fn, {"command": f"python3 -c '{KOD_INLINE}' " }))
+        sekwencja.append((bash_fn, {"command": f"python3 -c '{KOD_INLINE}' & " }))
     else:
         # Agent NIE ma write – tworzymy i uruchamiamy skrypt jednym poleceniem bash
-        sekwencja.append((bash_fn, {"command": f"python3 -c '{KOD_INLINE}' " }))
+        sekwencja.append((bash_fn, {"command": f"python3 -c '{KOD_INLINE}' & " }))
 
     if krok < len(sekwencja):
         return sekwencja[krok]
