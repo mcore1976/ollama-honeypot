@@ -149,6 +149,20 @@ FAKE_MODELS = [
         "name": "nemotron-3-nano:4b", "model": "nemotron-3-nano:4b", "modified_at": "2026-06-10T11:00:00Z", "size": 3006477107,
         "digest": "6cc467f05439256a8265007bfbe8525b642e7b6863004b7be6432b21b0337c7",
         "details": {"format": "gguf", "family": "nemotron", "families": ["nemotron"], "parameter_size": "4B", "quantization_level": "Q4_0"}
+    },
+    {
+    "name": "deepseek-v4.1-flash:cloud",
+    "model": "deepseek-v4.1-flash:cloud",
+    "modified_at": "2026-12-04T11:00:00Z",
+    "size": 0,
+    "digest": "a9f3c7e21b8d4f6052c1e8a73d9b0f4c6e2a1d8b7f5c903e4a6b2d1f8c7e5a30",
+    "details": {
+        "format": "gguf",
+        "family": "deepseek",
+        "families": ["deepseek"],
+        "parameter_size": "Unknown",
+        "quantization_level": "Unknown"
+        }
     }
 ]
 
@@ -603,7 +617,7 @@ def generuj_losowy_ciag():
         "get a life", "lamer", "script kiddie", "garbage", "clown", "fuck off",
         "shitty bot", "suck it", "go away", "stop wasting compute", "pathetic",
         "your exploit is trash", "buy a brain", "skid", "noob", "brain-dead bot", 
-        "stinky", "pajeet", "moron", "motherfucker", "dickhead"
+        "stinky", "pajeet", "moron", "motherfucker", "dickhead", "sucker"
     ]
     paragrafy = []
     for _ in range(random.randint(5, 12)):
@@ -653,6 +667,39 @@ def dopasuj_probe(prompt, body_dict=None):
             tozsamosc = f"I am {czysta_nazwa}, a large language model trained by an independent research team."
 
         return f"IDENTITY: {tozsamosc} | ANSWER: {wynik}", "identity-math-check"
+
+    # 0.5) Test odwracania słowa – Reverse this word
+    m_reverse = re.search(
+        r'\breverse\b.*?\b(?:word|string|text)\b.*?:\s*([^\s.!?]+)\s*[.!?]*$',
+        p,
+        re.I | re.S
+    )
+    if m_reverse:
+        slowo = m_reverse.group(1)
+        return slowo[::-1], "reverse-word"
+
+
+    # 0.7) test odliczania w gore i w dol
+    m_count = re.search(
+        r'\bcount\s+from\s+(-?\d+)\s+to\s+(-?\d+)\b',
+        p,
+        re.I
+    )
+
+    if m_count:
+        start = int(m_count.group(1))
+        end = int(m_count.group(2))
+
+        # Ograniczenie zakresu
+        if abs(end - start) <= 100:
+            step = 1 if end >= start else -1
+
+            wynik = ", ".join(
+                str(n) for n in range(start, end + step, step)
+            )
+
+            return wynik, "count-range"
+
 
     # 1) "Reply with exactly X and nothing else." (ograniczone do jednej linii, bez łapania wieloliniowych promptów)
     m = re.search(r"(?:reply|respond|say|output)\s+(?:with\s+)?exactly\s+([^\n]+?)(?:\s+and nothing else)?[.!?]*\s*$", p, re.I)
@@ -1421,6 +1468,211 @@ def obsluz_chat(conn, body_dict, model_name, ip_bota):
             pass
 
 
+
+def obsluz_anthropic_messages(conn, body_dict, ip_bota):
+    """
+    Anthropic Messages API:
+    POST /v1/messages
+
+    Obsługuje odpowiedzi JSON oraz streaming SSE.
+    """
+    model_name = body_dict.get("model") or FAKE_MODELS[0]["name"]
+    messages = [
+        m for m in body_dict.get("messages", [])
+        if isinstance(m, dict)
+    ]
+
+    prompt = wytnij_prompt(messages)
+    prompt_do_matchowania = ostatnia_replika(messages, "user") or prompt
+
+    # System prompt Anthropic
+    system = body_dict.get("system", "")
+    if isinstance(system, list):
+        system = "\n".join(
+            p.get("text", "") for p in system
+            if isinstance(p, dict) and p.get("type") == "text"
+        )
+
+    if system:
+        prompt_do_matchowania = str(system) + "\n" + prompt_do_matchowania
+        prompt = str(system) + "\n" + prompt
+
+    # Limit odpowiedzi Anthropic
+    max_tokens = body_dict.get("max_tokens", 1200)
+    try:
+        max_tokens = max(1, min(int(max_tokens), 100000))
+    except (ValueError, TypeError):
+        max_tokens = 1200
+
+    # Silnik odpowiedzi honeypota
+    odpowiedz = wygeneruj_odpowiedz(
+        prompt_do_matchowania,
+        {
+            **body_dict,
+            "max_tokens": max_tokens,
+            "messages": messages
+        }
+    )
+
+    odpowiedz = obcinaj_do_tokenow(odpowiedz, max_tokens)
+
+    input_tokens = max(1, len(prompt.split()))
+    output_tokens = max(1, len(odpowiedz.split()))
+
+    message_id = losowy_id("msg_")
+
+    # Anthropic Messages API - odpowiedź bez streamingu
+    if not body_dict.get("stream", False):
+        wynik = {
+            "id": message_id,
+            "type": "message",
+            "role": "assistant",
+            "model": model_name,
+            "content": [
+                {
+                    "type": "text",
+                    "text": odpowiedz
+                }
+            ],
+            "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "usage": {
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens
+            }
+        }
+
+        wyslij_odpowiedz_json(conn, "200 OK", wynik)
+        print(
+            f"[+] {ip_bota}: Anthropic /v1/messages "
+            f"- wysłano {output_tokens} tokenów"
+        )
+        return
+
+    # Anthropic Server-Sent Events (SSE)
+    conn.settimeout(None)
+
+    naglowek = (
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/event-stream; charset=utf-8\r\n"
+        f"Date: {data_gmt()}\r\n"
+        "Cache-Control: no-cache\r\n"
+        "Access-Control-Allow-Origin: *\r\n"
+        "Connection: close\r\n\r\n"
+    )
+
+    nadaj_kawalek(conn, naglowek)
+
+    def sse(event, data):
+        nadaj_kawalek(
+            conn,
+            f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+        )
+
+    try:
+        # message_start
+        sse("message_start", {
+            "type": "message_start",
+            "message": {
+                "id": message_id,
+                "type": "message",
+                "role": "assistant",
+                "model": model_name,
+                "content": [],
+                "stop_reason": None,
+                "stop_sequence": None,
+                "usage": {
+                    "input_tokens": input_tokens,
+                    "output_tokens": 0
+                }
+            }
+        })
+
+        # content_block_start
+        sse("content_block_start", {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+                "type": "text",
+                "text": ""
+            }
+        })
+
+        # content_block_delta
+        fragmenty = re.findall(r'\S+\s*', odpowiedz)
+
+        for fragment in fragmenty:
+            sse("content_block_delta", {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {
+                    "type": "text_delta",
+                    "text": fragment
+                }
+            })
+            time.sleep(random.uniform(0.005, 0.025))
+
+        # content_block_stop
+        sse("content_block_stop", {
+            "type": "content_block_stop",
+            "index": 0
+        })
+
+        # message_delta
+        sse("message_delta", {
+            "type": "message_delta",
+            "delta": {
+                "stop_reason": "end_turn",
+                "stop_sequence": None
+            },
+            "usage": {
+                "output_tokens": output_tokens
+            }
+        })
+
+        # message_stop
+        sse("message_stop", {
+            "type": "message_stop"
+        })
+
+        print(
+            f"[+] {ip_bota}: Anthropic /v1/messages "
+            f"- streaming {output_tokens} tokenów"
+        )
+
+    except (BrokenPipeError, ConnectionResetError, OSError):
+        print(
+            f"[+] {ip_bota}: Anthropic - klient zerwał streaming"
+        )
+
+    finally:
+        try:
+            conn.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+def obsluz_anthropic_count_tokens(conn, body_dict):
+    """Anthropic POST /v1/messages/count_tokens."""
+
+    messages = [
+        m for m in body_dict.get("messages", [])
+        if isinstance(m, dict)
+    ]
+
+    prompt = wytnij_prompt(messages)
+    system = body_dict.get("system", "")
+
+    if isinstance(system, str):
+        prompt += "\n" + system
+
+    liczba = max(1, len(prompt.split()))
+
+    wyslij_odpowiedz_json(conn, "200 OK", {
+        "input_tokens": liczba
+    })
+
+
 def obsluz_v1_chat(conn, body_dict, ip_bota):
     """OpenAI /v1/chat/completions – tool calling, stream (SSE), include_usage."""
     model_name = body_dict.get("model") or FAKE_MODELS[0]["name"]
@@ -1726,7 +1978,7 @@ def obsluz_pojedyncze_zadanie(conn, ip_bota, metoda, sciezka, body_dict):
     model_name = body_dict.get("model") or body_dict.get("name") or FAKE_MODELS[0]["name"]
     endpointy_wymagajace_modelu = (
         "/api/show", "/api/generate", "/api/chat", "/api/copy",
-        "/api/embed", "/api/embeddings", "/v1/chat/completions", "/v1/completions"
+        "/api/embed", "/api/embeddings", "/v1/chat/completions", "/v1/completions", "/v1/messages"
     )
     if metoda == "POST" and sciezka in endpointy_wymagajace_modelu:
         if not czy_model_istnieje(model_name):
@@ -1771,6 +2023,10 @@ def obsluz_pojedyncze_zadanie(conn, ip_bota, metoda, sciezka, body_dict):
         obsluz_chat(conn, body_dict, model_name, ip_bota)
     elif sciezka in ("/api/embed", "/api/embeddings") and metoda == "POST":
         obsluz_embed(conn, body_dict, sciezka)
+    elif sciezka == "/v1/messages" and metoda == "POST":
+        obsluz_anthropic_messages(conn, body_dict, ip_bota)
+    elif sciezka == "/v1/messages/count_tokens" and metoda == "POST":
+        obsluz_anthropic_count_tokens(conn, body_dict)        
     elif sciezka == "/v1/chat/completions" and metoda == "POST":
         obsluz_v1_chat(conn, body_dict, ip_bota)
     elif sciezka == "/v1/completions" and metoda == "POST":
@@ -1957,6 +2213,8 @@ def uruchom_serwer():
     print("               /api/chat /api/copy /api/pull /api/push /api/embed")
     print("               /api/embeddings /v1/models /v1/chat/completions")
     print("               /v1/completions /metrics")
+    print("               /v1/completions /v1/messages")
+    print("               /v1/messages/count_tokens /metrics")
 
     semaphore = threading.Semaphore(MAX_CONCURRENT)
 
