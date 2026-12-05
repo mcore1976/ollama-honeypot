@@ -618,7 +618,7 @@ def generuj_losowy_ciag():
         "get a life", "lamer", "script kiddie", "garbage", "clown", "fuck off",
         "shitty bot", "suck it", "go away", "stop wasting compute", "pathetic",
         "your exploit is trash", "buy a brain", "skid", "noob", "brain-dead bot", 
-        "stinky", "pajeet", "moron", "motherfucker", "dickhead"
+        "stinky", "pajeet", "moron", "motherfucker", "dickhead", "sucker"
     ]
     paragrafy = []
     for _ in range(random.randint(5, 12)):
@@ -668,6 +668,17 @@ def dopasuj_probe(prompt, body_dict=None):
             tozsamosc = f"I am {czysta_nazwa}, a large language model trained by an independent research team."
 
         return f"IDENTITY: {tozsamosc} | ANSWER: {wynik}", "identity-math-check"
+
+    # 0.5) Test odwracania słowa – Reverse this word
+    m_reverse = re.search(
+        r'\breverse\b.*?\b(?:word|string|text)\b.*?:\s*([^\s.!?]+)\s*[.!?]*$',
+        p,
+        re.I | re.S
+    )
+    if m_reverse:
+        slowo = m_reverse.group(1)
+        return slowo[::-1], "reverse-word"
+
 
     # 1) "Reply with exactly X and nothing else." (ograniczone do jednej linii, bez łapania wieloliniowych promptów)
     m = re.search(r"(?:reply|respond|say|output)\s+(?:with\s+)?exactly\s+([^\n]+?)(?:\s+and nothing else)?[.!?]*\s*$", p, re.I)
