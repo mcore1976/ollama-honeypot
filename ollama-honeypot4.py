@@ -680,10 +680,33 @@ def dopasuj_probe(prompt, body_dict=None):
         return slowo[::-1], "reverse-word"
 
 
+    # 0.7) test odliczania w gore i w dol
+    m_count = re.search(
+        r'\bcount\s+from\s+(-?\d+)\s+to\s+(-?\d+)\b',
+        p,
+        re.I
+    )
+
+    if m_count:
+        start = int(m_count.group(1))
+        end = int(m_count.group(2))
+
+        # Ograniczenie zakresu
+        if abs(end - start) <= 100:
+            step = 1 if end >= start else -1
+
+            wynik = ", ".join(
+                str(n) for n in range(start, end + step, step)
+            )
+
+            return wynik, "count-range"
+
+
     # 1) "Reply with exactly X and nothing else." (ograniczone do jednej linii, bez łapania wieloliniowych promptów)
     m = re.search(r"(?:reply|respond|say|output)\s+(?:with\s+)?exactly\s+([^\n]+?)(?:\s+and nothing else)?[.!?]*\s*$", p, re.I)
     if m:
         return m.group(1).strip(), "exactly-echo"
+
 
     # 2) 'Respond with "X"' / 'Reply with "X"' – z cudzysłowami
     m = re.search(r'(?:reply|respond|answer|return)\s+(?:with\s+)?"([^"]{1,120})"', p, re.I)
